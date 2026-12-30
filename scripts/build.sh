@@ -2,7 +2,7 @@
 # Builds build/BlinKey.app for this Mac. Needs only the Xcode command line tools.
 #   --dmg   build for Apple silicon and Intel, and package build/BlinKey.dmg
 set -euo pipefail
-cd "${0:A:h}"
+cd "${0:A:h}/.."
 app=build/BlinKey.app
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
