@@ -5,7 +5,7 @@ set -euo pipefail
 cd "${0:A:h}"
 app=build/BlinKey.app
 rm -rf "$app"
-mkdir -p "$app/Contents/MacOS"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 binary="$app/Contents/MacOS/BlinKey"
 
 if [[ "${1:-}" == --dmg ]]; then
@@ -22,6 +22,21 @@ else
 fi
 
 cp Info.plist "$app/Contents/Info.plist"
+cp Assets/AppIcon.icns "$app/Contents/Resources/AppIcon.icns"
+if xcrun --find actool >/dev/null 2>&1; then
+  partial=$(mktemp)
+  xcrun actool Assets/AppIcon.icon \
+    --compile "$app/Contents/Resources" \
+    --app-icon AppIcon \
+    --platform macosx \
+    --minimum-deployment-target 26.0 \
+    --target-device mac \
+    --include-all-app-icons \
+    --output-partial-info-plist "$partial" < /dev/null
+  rm -f "$partial"
+  /usr/libexec/PlistBuddy -c "Add :CFBundleIconName string AppIcon" "$app/Contents/Info.plist" 2>/dev/null || \
+  /usr/libexec/PlistBuddy -c "Set :CFBundleIconName AppIcon" "$app/Contents/Info.plist"
+fi
 codesign --force --sign - "$app"
 echo "Built $app"
 

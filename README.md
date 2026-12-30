@@ -29,6 +29,14 @@ Run the tests (the extra flag is only needed without full Xcode):
 
     swift test -Xswiftc -plugin-path -Xswiftc /Library/Developer/CommandLineTools/usr/lib/swift/host/plugins/testing
 
+### App icon
+
+Pre-generated `Assets/AppIcon.icns` and `Assets/AppIcon.icon` are included so `./build.sh` works in a single step. To regenerate them from `Assets/app_icon.png` (or pass a custom `1024×1024` PNG or SVG):
+
+    ./scripts/generate_app_icon.sh
+
+Pass `--keep-iconset` on macOS to keep `Assets/AppIcon.iconset`. When full Xcode (`actool`) is installed, `./build.sh` compiles `Assets/AppIcon.icon` into `Assets.car` for macOS 26+ Liquid Glass rendering alongside the `Assets/AppIcon.icns` fallback.
+
 ## How it works
 
 - **Light:** sets the `HIDCapsLockLED` property on the built-in keyboard. Caps Lock itself is never toggled, and the light goes back to macOS between bursts and on quit.
