@@ -3,11 +3,31 @@ import BlinKeyCore
 import os
 import ServiceManagement
 
+enum SidebarSelection: Hashable {
+    case rule(UUID)
+    case companion
+}
+
 @MainActor
 final class AppModel: ObservableObject {
     @Published var rules: [Rule] { didSet { if rules != oldValue { save(); poll() } } }
     @Published var isPaused: Bool {
-        didSet { UserDefaults.standard.set(isPaused, forKey: "isPaused"); isPaused ? stop() : play() }
+        didSet { UserDefaults.standard.set(isPaused, forKey: "isPaused"); isPaused ? stop() : play(); syncUnreadItems() }
+    }
+    @Published var companionEnabled: Bool {
+        didSet {
+            UserDefaults.standard.set(companionEnabled, forKey: "companionEnabled")
+            companion.setEnabled(companionEnabled)
+        }
+    }
+    @Published var companionStyle: CompanionStyle {
+        didSet { UserDefaults.standard.set(companionStyle.rawValue, forKey: "companionStyle") }
+    }
+    @Published var blinkerColor: BlinkerColor {
+        didSet { if blinkerColor != oldValue { saveBlinkerColor() } }
+    }
+    @Published var shortcuts: ShortcutBindings {
+        didSet { if shortcuts != oldValue { saveShortcuts(); applyShortcuts() } }
     }
     @Published private(set) var badges: [String: String] = [:]
     @Published private(set) var running: Set<String> = []
@@ -15,12 +35,15 @@ final class AppModel: ObservableObject {
     @Published private(set) var launchAtLogin = SMAppService.mainApp.status == .enabled
     @Published var errorMessage: String?
     /// Lives here rather than in @State, which needs full Xcode to compile with recent SDKs.
-    @Published var selection: UUID?
+    @Published var selection: SidebarSelection?
+    var onOpenWindow: (() -> Void)?
 
     let isFirstLaunch: Bool
     private let light = CapsLockLight()
     private let reader = BadgeReader()
     private let logWatcher = BadgeLogWatcher()
+    private let hotKeys = HotKeyManager()
+    private lazy var companion = CompanionController(model: self)
     private var engine = RuleEngine()
     private var player: Task<Void, Never>?
     private var tapWatcher: Task<Void, Never>?
@@ -32,6 +55,29 @@ final class AppModel: ObservableObject {
     init() {
         let defaults = UserDefaults.standard
         isPaused = defaults.bool(forKey: "isPaused")
+        if defaults.object(forKey: "companionEnabled") == nil {
+            companionEnabled = true
+        } else {
+            companionEnabled = defaults.bool(forKey: "companionEnabled")
+        }
+        if let rawStyle = defaults.string(forKey: "companionStyle"),
+           let savedStyle = CompanionStyle(rawValue: rawStyle) {
+            companionStyle = savedStyle
+        } else {
+            companionStyle = .icon
+        }
+        if let colorData = defaults.data(forKey: "blinkerColor"),
+           let savedColor = try? JSONDecoder().decode(BlinkerColor.self, from: colorData) {
+            blinkerColor = savedColor
+        } else {
+            blinkerColor = .lime
+        }
+        if let shortcutData = defaults.data(forKey: "shortcuts"),
+           let savedShortcuts = try? JSONDecoder().decode(ShortcutBindings.self, from: shortcutData) {
+            shortcuts = savedShortcuts
+        } else {
+            shortcuts = ShortcutBindings()
+        }
         if let data = defaults.data(forKey: "rules"), let saved = try? JSONDecoder().decode([Rule].self, from: data) {
             // Version 0.1 repeated steadily by default. Move those rules to the gentler default once.
             let isUpgrade = !defaults.bool(forKey: "hasFadingDefault")
@@ -65,6 +111,10 @@ final class AppModel: ObservableObject {
         }
         logWatcher.onChange = { [weak self] in self?.poll() }
         logWatcher.start()
+        hotKeys.onTrigger = { [weak self] action in
+            self?.handleShortcut(action)
+        }
+        applyShortcuts()
         poll()
     }
 
@@ -102,7 +152,21 @@ final class AppModel: ObservableObject {
         engine.update(badges: found, rules: rules)
         if found != badges { badges = found }
         if open != running { running = open }
+        syncUnreadItems()
         play()
+    }
+
+    private func syncUnreadItems() {
+        let items = rules.compactMap { rule -> CompanionState.UnreadItem? in
+            guard rule.isEnabled, let badge = badges[rule.bundleID] else { return nil }
+            return CompanionState.UnreadItem(
+                id: rule.bundleID,
+                appName: rule.appName,
+                badge: badge,
+                isActive: isActive(rule)
+            )
+        }
+        companion.updateUnread(items)
     }
 
     // MARK: Blinking
@@ -120,7 +184,11 @@ final class AppModel: ObservableObject {
                 if moment == .away { wasAway = true }
                 if moment == .good {
                     if wasAway { engine.welcomeBack(); wasAway = false }
-                    if let rule = engine.next(from: rules, at: now) { await burst(rule.pattern) }
+                    if let rule = engine.next(from: rules, at: now) {
+                        let mood: CompanionMood = engine.burstCount(for: rule) >= 5 ? .sleepy : .alert
+                        companion.showBurst(duration: rule.pattern.duration, mood: mood)
+                        await burst(rule.pattern)
+                    }
                 }
                 try? await Task.sleep(for: .seconds(0.2))
             }
@@ -153,7 +221,43 @@ final class AppModel: ObservableObject {
         log.debug("hush")
         objectWillChange.send()
         engine.hush(rules)
+        syncUnreadItems()
+        companion.showShushed()
         stop()
+    }
+
+    func toggleCompanion() { companion.togglePeek() }
+
+    func toggleUnreadApps() { companion.toggleExpanded() }
+
+    func previewCompanion() { companion.preview() }
+
+    func openSettingsWindow() {
+        selection = .companion
+        onOpenWindow?()
+    }
+
+    func setShortcut(_ shortcut: KeyShortcut?, for action: ShortcutAction) {
+        if let shortcut,
+           let conflict = ShortcutAction.allCases.first(where: { $0 != action && shortcuts[$0] == shortcut }) {
+            errorMessage = "\(shortcut.displayString) is already used for “\(conflict.title)”."
+            return
+        }
+        shortcuts[action] = shortcut
+    }
+
+    private func handleShortcut(_ action: ShortcutAction) {
+        switch action {
+        case .shush: hush()
+        case .toggleCompanion: toggleCompanion()
+        case .toggleUnreadApps: toggleUnreadApps()
+        }
+    }
+
+    private func applyShortcuts() {
+        if let message = hotKeys.apply(shortcuts) {
+            errorMessage = message
+        }
     }
 
     private func stop() {
@@ -165,6 +269,7 @@ final class AppModel: ObservableObject {
     /// Plays one burst now, then goes back to whatever the rules call for.
     func preview(_ pattern: BlinkPattern) {
         stop()
+        companion.showBurst(duration: pattern.duration, mood: .alert)
         player = Task {
             await burst(pattern)
             try? await Task.sleep(for: .seconds(1))
@@ -195,6 +300,8 @@ final class AppModel: ObservableObject {
     func shutDown() {
         timer?.invalidate()
         logWatcher.stop()
+        hotKeys.stop()
+        companion.shutDown()
         stop()
     }
 
@@ -202,6 +309,14 @@ final class AppModel: ObservableObject {
 
     private func save() {
         if let data = try? JSONEncoder().encode(rules) { UserDefaults.standard.set(data, forKey: "rules") }
+    }
+
+    private func saveShortcuts() {
+        if let data = try? JSONEncoder().encode(shortcuts) { UserDefaults.standard.set(data, forKey: "shortcuts") }
+    }
+
+    private func saveBlinkerColor() {
+        if let data = try? JSONEncoder().encode(blinkerColor) { UserDefaults.standard.set(data, forKey: "blinkerColor") }
     }
 
     func setLaunchAtLogin(_ on: Bool) {
