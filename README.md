@@ -46,7 +46,7 @@ To build a universal (Apple silicon and Intel) app and package it into `build/Bl
 
    macOS may ask for permission to let Terminal control Finder the first time `create-dmg` runs. The finished installer is written to `build/BlinKey.dmg`.
 
-   *(If you don't have `create-dmg` and only want a plain universal DMG via `hdiutil`, run `./scripts/build.sh --dmg` instead.)*
+   *(If you don't have `create-dmg` and only want a plain universal DMG via `hdiutil`, run `./scripts/build.sh --dmg` instead. It writes `build/BlinKey-plain.dmg`.)*
 
 ### DMG background
 
