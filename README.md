@@ -20,22 +20,57 @@ BlinKey then appears in the menu bar. Needs macOS 14 or later and an administrat
 
 Needs only the Xcode command line tools (macOS 14 or later):
 
-    ./build.sh
-    open build/BlinKey.app
+1. Build `build/BlinKey.app` for this Mac:
 
-To package a DMG for both Apple silicon and Intel, run `./build.sh --dmg`.
+       ./scripts/build.sh
+
+2. Open it:
+
+       open build/BlinKey.app
 
 Run the tests (the extra flag is only needed without full Xcode):
 
     swift test -Xswiftc -plugin-path -Xswiftc /Library/Developer/CommandLineTools/usr/lib/swift/host/plugins/testing
 
+### Create a DMG
+
+To build a universal (Apple silicon and Intel) app and package it into `build/BlinKey.dmg` with the custom installer window:
+
+1. Install `create-dmg` (once):
+
+       brew install create-dmg
+
+2. Run the DMG build script from the repository root:
+
+       ./scripts/build_dmg.sh
+
+   macOS may ask for permission to let Terminal control Finder the first time `create-dmg` runs. The finished installer is written to `build/BlinKey.dmg`.
+
+   *(If you don't have `create-dmg` and only want a plain universal DMG via `hdiutil`, run `./scripts/build.sh --dmg` instead. It writes `build/BlinKey-plain.dmg`.)*
+
+### DMG background
+
+A pre-generated Retina TIFF (`Assets/dmg_background.tiff`, built from `Assets/dmg_background.svg`) is included so `./scripts/build_dmg.sh` works in a single step. To change the installer background:
+
+1. Edit `Assets/dmg_background.svg` (or prepare a custom SVG or `1520×856` PNG matching the `760×428` content area).
+2. Regenerate `Assets/dmg_background.tiff` (requires `rsvg-convert` or ImageMagick `magick` for SVG input; uses built-in `sips` and `tiffutil` on macOS):
+
+       ./scripts/generate_dmg_background.sh
+       # or with a custom file:
+       ./scripts/generate_dmg_background.sh path/to/background.svg
+
+3. If you move where the icons should sit, update `--window-size`, `--icon-size`, `--icon`, or `--app-drop-link` in `scripts/build_dmg.sh`.
+4. Rebuild the DMG:
+
+       ./scripts/build_dmg.sh
+
 ### App icon
 
-Pre-generated `Assets/AppIcon.icns` and `Assets/AppIcon.icon` are included so `./build.sh` works in a single step. To regenerate them from `Assets/app_icon.png` (or pass a custom `1024×1024` PNG or SVG):
+Pre-generated `Assets/AppIcon.icns` and `Assets/AppIcon.icon` are included so `./scripts/build.sh` works in a single step. To regenerate them from `Assets/app_icon.png` (or pass a custom `1024×1024` PNG or SVG):
 
     ./scripts/generate_app_icon.sh
 
-Pass `--keep-iconset` on macOS to keep `Assets/AppIcon.iconset`. When full Xcode (`actool`) is installed, `./build.sh` compiles `Assets/AppIcon.icon` into `Assets.car` for macOS 26+ Liquid Glass rendering alongside the `Assets/AppIcon.icns` fallback.
+Pass `--keep-iconset` on macOS to keep `Assets/AppIcon.iconset`. When full Xcode (`actool`) is installed, `./scripts/build.sh` and `./scripts/build_dmg.sh` compile `Assets/AppIcon.icon` into `Assets.car` for macOS 26+ Liquid Glass rendering alongside the `Assets/AppIcon.icns` fallback.
 
 ## How it works
 
