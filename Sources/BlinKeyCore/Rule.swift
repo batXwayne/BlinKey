@@ -10,7 +10,7 @@ public struct BlinkPattern: Codable, Equatable, Sendable {
     /// Seconds between the end of one burst and the start of the next.
     public var pause: Double
 
-    public init(blinks: Int = 3, onTime: Double = 0.15, offTime: Double = 0.15, pause: Double = 3) {
+    public init(blinks: Int = 3, onTime: Double = 0.32, offTime: Double = 0.22, pause: Double = 3) {
         self.blinks = blinks
         self.onTime = onTime
         self.offTime = offTime

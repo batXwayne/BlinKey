@@ -8,8 +8,15 @@ struct RulesView: View {
     var body: some View {
         NavigationSplitView {
             List(selection: $model.selection) {
-                ForEach(model.rules) { rule in
-                    RuleRow(rule: rule, status: model.status(of: rule), isActive: model.isActive(rule)).tag(rule.id)
+                Section("Apps") {
+                    ForEach(model.rules) { rule in
+                        RuleRow(rule: rule, status: model.status(of: rule), isActive: model.isActive(rule))
+                            .tag(SidebarSelection.rule(rule.id))
+                    }
+                }
+                Section("General") {
+                    Label("Settings & Shortcuts", systemImage: "gearshape")
+                        .tag(SidebarSelection.companion)
                 }
             }
             .navigationSplitViewColumnWidth(min: 200, ideal: 220)
@@ -18,11 +25,17 @@ struct RulesView: View {
                 AddRuleMenu(existing: Set(model.rules.map(\.bundleID)), add: add)
             }
         } detail: {
-            if let index = model.rules.firstIndex(where: { $0.id == model.selection }) {
-                RuleEditor(rule: binding(for: model.rules[index]), model: model, delete: deleteSelected)
-            } else {
-                ContentUnavailableView("No rule selected", systemImage: "capslock",
-                                       description: Text("Add an app with the + button, then choose how the light should blink."))
+            switch model.selection {
+            case .rule(let id):
+                if let index = model.rules.firstIndex(where: { $0.id == id }) {
+                    RuleEditor(rule: binding(for: model.rules[index]), model: model, delete: deleteSelected)
+                } else {
+                    emptyDetail
+                }
+            case .companion:
+                CompanionSettingsView(model: model)
+            case nil:
+                emptyDetail
             }
         }
         .frame(minWidth: 640, minHeight: 460)
@@ -32,9 +45,18 @@ struct RulesView: View {
                     .padding(10).frame(maxWidth: .infinity).background(.bar)
             }
         }
-        .onAppear { model.selection = model.selection ?? model.rules.first?.id }
+        .onAppear {
+            if model.selection == nil {
+                model.selection = model.rules.first.map { .rule($0.id) } ?? .companion
+            }
+        }
         .alert("Something went wrong", isPresented: Binding(get: { model.errorMessage != nil }, set: { if !$0 { model.errorMessage = nil } })) {
         } message: { Text(model.errorMessage ?? "") }
+    }
+
+    private var emptyDetail: some View {
+        ContentUnavailableView("No rule selected", systemImage: "capslock",
+                               description: Text("Add an app with the + button, then choose how the light should blink."))
     }
 
     /// Looks the rule up by id, so a view that outlives a deleted rule can't index out of range.
@@ -48,18 +70,19 @@ struct RulesView: View {
 
     private func add(bundleID: String, name: String) {
         if let existing = model.rules.first(where: { $0.bundleID == bundleID }) {
-            model.selection = existing.id
+            model.selection = .rule(existing.id)
             return
         }
         let rule = Rule(bundleID: bundleID, appName: name)
         model.rules.append(rule)
-        model.selection = rule.id
+        model.selection = .rule(rule.id)
     }
 
     private func deleteSelected() {
-        guard let index = model.rules.firstIndex(where: { $0.id == model.selection }) else { return }
+        guard case .rule(let id) = model.selection,
+              let index = model.rules.firstIndex(where: { $0.id == id }) else { return }
         model.rules.remove(at: index)
-        model.selection = model.rules.isEmpty ? nil : model.rules[min(index, model.rules.count - 1)].id
+        model.selection = model.rules.isEmpty ? .companion : .rule(model.rules[min(index, model.rules.count - 1)].id)
     }
 }
 
@@ -146,7 +169,7 @@ private struct RuleEditor: View {
                         Text(model.status(of: rule)).foregroundStyle(.secondary)
                     }
                     Spacer()
-                    KeyPreview(isLit: model.isLit)
+                    KeyPreview(isLit: model.isLit, dotColor: model.blinkerColor)
                     Toggle("Enabled", isOn: $rule.isEnabled).labelsHidden().toggleStyle(.switch)
                 }
             }
@@ -197,19 +220,125 @@ private struct RuleEditor: View {
 /// A small Caps Lock key whose light mirrors the real one while BlinKey is blinking it.
 private struct KeyPreview: View {
     let isLit: Bool
+    let dotColor: BlinkerColor
+
+    private var activeColor: Color {
+        Color(red: dotColor.red, green: dotColor.green, blue: dotColor.blue)
+    }
 
     var body: some View {
         RoundedRectangle(cornerRadius: 6)
             .fill(Color(white: 0.13))
+            .overlay(
+                RoundedRectangle(cornerRadius: 6)
+                    .stroke(Color.primary.opacity(0.2), lineWidth: 0.75)
+            )
             .frame(width: 66, height: 36)
             .overlay(alignment: .topLeading) {
-                Circle().fill(isLit ? Color.green : Color(white: 0.3))
-                    .shadow(color: isLit ? .green : .clear, radius: 4)
+                Circle().fill(isLit ? activeColor : Color(white: 0.3))
+                    .shadow(color: isLit ? activeColor : .clear, radius: 4)
                     .frame(width: 5, height: 5).padding(6)
             }
             .overlay(alignment: .bottomLeading) {
                 Text("caps lock").font(.system(size: 9)).foregroundStyle(.white).padding(5)
             }
             .accessibilityHidden(true)
+    }
+}
+
+private struct CompanionSettingsView: View {
+    @ObservedObject var model: AppModel
+
+    private var colorBinding: Binding<Color> {
+        Binding(
+            get: {
+                Color(red: model.blinkerColor.red, green: model.blinkerColor.green, blue: model.blinkerColor.blue)
+            },
+            set: { newColor in
+                if let rgb = NSColor(newColor).usingColorSpace(.sRGB) {
+                    model.blinkerColor = BlinkerColor(
+                        red: Double(rgb.redComponent),
+                        green: Double(rgb.greenComponent),
+                        blue: Double(rgb.blueComponent)
+                    )
+                }
+            }
+        )
+    }
+
+    var body: some View {
+        Form {
+            Section("Companion") {
+                Toggle("Show companion on blink", isOn: $model.companionEnabled)
+                Picker("Style", selection: $model.companionStyle) {
+                    ForEach(CompanionStyle.allCases, id: \.self) { style in
+                        Text(style.title).tag(style)
+                    }
+                }
+                .pickerStyle(.segmented)
+                LabeledContent("Blinker dot color") {
+                    HStack(spacing: 8) {
+                        ForEach(BlinkerColor.presets, id: \.name) { preset in
+                            let swatch = Color(red: preset.color.red, green: preset.color.green, blue: preset.color.blue)
+                            let isSelected = model.blinkerColor == preset.color
+                            Button {
+                                model.blinkerColor = preset.color
+                            } label: {
+                                Circle()
+                                    .fill(swatch)
+                                    .frame(width: 18, height: 18)
+                                    .overlay(
+                                        Circle()
+                                            .stroke(Color.primary.opacity(isSelected ? 0.85 : 0.18), lineWidth: isSelected ? 2 : 0.75)
+                                            .padding(isSelected ? -2 : 0)
+                                    )
+                            }
+                            .buttonStyle(.plain)
+                            .help(preset.name)
+                            .accessibilityLabel(preset.name)
+                        }
+                        ColorPicker("", selection: colorBinding, supportsOpacity: false)
+                            .labelsHidden()
+                            .help("Choose custom color")
+                        if model.blinkerColor != .lime {
+                            Button("Reset") { model.blinkerColor = .lime }
+                                .buttonStyle(.link)
+                        }
+                    }
+                }
+                HStack(spacing: 10) {
+                    Button("Preview Companion") { model.previewCompanion() }
+                    Button("Show Unread Apps") { model.toggleUnreadApps() }
+                }
+            }
+            Section {
+                ForEach(ShortcutAction.allCases, id: \.self) { action in
+                    LabeledContent(action.title) {
+                        ShortcutRecorder(
+                            shortcut: Binding(
+                                get: { model.shortcuts[action] },
+                                set: { model.setShortcut($0, for: action) }
+                            ),
+                            onInvalid: { model.errorMessage = $0 }
+                        )
+                    }
+                }
+            } header: {
+                Text("Keyboard Shortcuts")
+            } footer: {
+                Text("Click Record and press a key combination including Control (⌃), Option (⌥), or Command (⌘). Press Esc to cancel or Delete to clear. Shortcuts work globally without Accessibility permission.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Section("App") {
+                Toggle("Pause Blinking", isOn: $model.isPaused)
+                Toggle("Open at Login", isOn: Binding(get: { model.launchAtLogin }, set: model.setLaunchAtLogin))
+                HStack(spacing: 10) {
+                    Button("Shh Until Something New", action: model.hush).disabled(!model.canHush)
+                    Button("Quit BlinKey", role: .destructive) { NSApp.terminate(nil) }
+                }
+            }
+        }
+        .formStyle(.grouped)
     }
 }

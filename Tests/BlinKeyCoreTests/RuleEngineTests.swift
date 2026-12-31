@@ -16,7 +16,7 @@ private func bursts(_ engine: inout RuleEngine, _ rules: [Rule], from start: Int
     var engine = RuleEngine()
     engine.update(badges: [app: "2"], rules: [rule])
     let count = bursts(&engine, [rule], to: 400).count
-    #expect((95...100).contains(count)) // About every 4.05 seconds
+    #expect((81...84).contains(count)) // About every 4.84 seconds
     engine.update(badges: [:], rules: [rule])
     #expect(bursts(&engine, [rule], from: 400, to: 500).isEmpty)
 }
@@ -118,4 +118,40 @@ private func bursts(_ engine: inout RuleEngine, _ rules: [Rule], from start: Int
     #expect(BadgeLogLine(prefix + "Setting badge count to 13")?.bundleID == app)
     #expect(BadgeLogLine(prefix + "Set badge number [ hasCompletionHandler: 0 hasError: 0 ]") == nil)
     #expect(BadgeLogLine("Timestamp               Ty Process[PID:TID]") == nil)
+}
+
+@Test func tracksPlayedBurstCountForMood() {
+    let rule = Rule(bundleID: app, appName: "WhatsApp")
+    var engine = RuleEngine()
+    engine.update(badges: [app: "1"], rules: [rule])
+    #expect(engine.burstCount(for: rule) == 0)
+    _ = engine.next(from: [rule], at: 0)
+    #expect(engine.burstCount(for: rule) == 1)
+    engine.update(badges: [app: "2"], rules: [rule])
+    #expect(engine.burstCount(for: rule) == 0)
+}
+
+@Test func formatsAndValidatesShortcuts() {
+    let shortcut = KeyShortcut(
+        keyCode: 1,
+        modifiers: KeyShortcut.controlMask | KeyShortcut.optionMask
+    )
+    #expect(shortcut.displayString == "⌃⌥S")
+    #expect(shortcut.hasPrimaryModifier)
+
+    let shiftOnly = KeyShortcut(keyCode: 1, modifiers: KeyShortcut.shiftMask)
+    #expect(!shiftOnly.hasPrimaryModifier)
+
+    var bindings = ShortcutBindings()
+    bindings[.shush] = shortcut
+    #expect(bindings[.shush] == shortcut)
+    #expect(bindings[.toggleCompanion] == nil)
+}
+
+@Test func computesBlinkerColorContrastAndClamping() {
+    let clamped = BlinkerColor(red: 1.5, green: -0.2, blue: 0.5)
+    #expect(clamped.red == 1.0 && clamped.green == 0.0 && clamped.blue == 0.5)
+    #expect(BlinkerColor.lime.prefersDarkForeground)
+    #expect(!BlinkerColor(red: 0.1, green: 0.2, blue: 0.8).prefersDarkForeground)
+    #expect(CompanionStyle.allCases == [.icon, .dot])
 }

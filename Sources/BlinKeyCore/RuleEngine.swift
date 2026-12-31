@@ -54,6 +54,8 @@ public struct RuleEngine {
 
     public func isHushed(_ rule: Rule) -> Bool { hushed.contains(rule.id) }
 
+    public func burstCount(for rule: Rule) -> Int { played[rule.id] ?? 0 }
+
     /// Makes every waiting rule due now, for when the user comes back to the Mac.
     public mutating func welcomeBack() { due = [:] }
 
