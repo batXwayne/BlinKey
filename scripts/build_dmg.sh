@@ -57,7 +57,6 @@ create-dmg \
   --icon-size 88 \
   --text-size 11 \
   --icon "BlinKey.app" 218 132 \
-  --hide-extension "BlinKey.app" \
   --app-drop-link 542 132 \
   --overwrite \
   --format UDZO \
